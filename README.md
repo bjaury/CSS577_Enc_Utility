@@ -8,7 +8,7 @@ one OS decrypt on the other: the format and key derivation are identical.
 ```
 sudo apt install build-essential libssl-dev
 make            # builds ./encutil
-make test       # full suite: 88 functional checks + 12 performance/memory checks
+make test       # full suite: 97 functional checks + 12 performance/memory checks
 make test-quick # functional checks only (skips perf/valgrind, ~15 s)
 make perf       # performance/memory section only
 ./encutil bench # PBKDF2 timing table
@@ -34,7 +34,7 @@ skips it; run `sudo sysctl kernel.perf_event_paranoid=1` (until reboot) or
 3. In the project folder:
    ```
    make            # builds encutil.exe
-   make test       # same 88 checks, including the Linux-made fixtures
+   make test       # same functional checks, including the Linux-made fixtures
                    # (the Linux-only perf section skips itself automatically)
    ```
    Run it from the UCRT64 shell (`./encutil ...`), or from PowerShell/cmd
@@ -256,7 +256,11 @@ wrong password (no output file written); byte-flips in header, salt, HMAC/tag,
 IV and ciphertext (first and last byte of each field) for both CBC-HMAC and
 GCM; truncation and trailing garbage; an independent layout check that
 re-derives Km/Ke/Kh, recomputes the HMAC and decrypts using only the `openssl`
-command-line tool and the documented byte ranges; refusal of old-layout (v1)
+command-line tool and the documented byte ranges; an independent GCM check
+(openssl re-derives Ke and decrypts the ciphertext with plain AES-CTR, and
+Python's `cryptography` AES-GCM verifies the tag with AAD = header ‖ salt;
+the Python part is skipped if `python3-cryptography` isn't installed, giving
+94 functional checks instead of 97); refusal of old-layout (v1)
 files; header metadata
 preservation; salt/IV randomness; SHA-256/512 against coreutils and the
 `"abc"` test vector; 3DES+GCM refusal; input-file overwrite refusal; and a timed
@@ -315,4 +319,3 @@ time suggests. That is one more reason not to go below 600,000.
 - **3DES is CPU-bound and ~15–20× slower.** 85% of samples are in
   `DES_encrypt2`, with no hardware acceleration. Together with the 64-bit block
   (Sweet32), this backs up the recommendation to use it only for legacy interop.
-# CSS577_Enc_Utility
