@@ -1,0 +1,226 @@
+== 1. Round trips: every cipher/mode/hash combination, binary and text ==
+  PASS: aes128/cbc/sha256 round trip of binary.bin
+  PASS: aes128/cbc/sha256 round trip of text.txt
+  PASS: aes128/cbc/sha256 round trip of empty.bin
+  PASS: aes128/cbc/sha256 round trip of block.bin
+  PASS: aes128/cbc/sha512 round trip of binary.bin
+  PASS: aes128/cbc/sha512 round trip of text.txt
+  PASS: aes128/cbc/sha512 round trip of empty.bin
+  PASS: aes128/cbc/sha512 round trip of block.bin
+  PASS: aes256/cbc/sha256 round trip of binary.bin
+  PASS: aes256/cbc/sha256 round trip of text.txt
+  PASS: aes256/cbc/sha256 round trip of empty.bin
+  PASS: aes256/cbc/sha256 round trip of block.bin
+  PASS: aes256/cbc/sha512 round trip of binary.bin
+  PASS: aes256/cbc/sha512 round trip of text.txt
+  PASS: aes256/cbc/sha512 round trip of empty.bin
+  PASS: aes256/cbc/sha512 round trip of block.bin
+  PASS: 3des/cbc/sha256 round trip of binary.bin
+  PASS: 3des/cbc/sha256 round trip of text.txt
+  PASS: 3des/cbc/sha256 round trip of empty.bin
+  PASS: 3des/cbc/sha256 round trip of block.bin
+  PASS: 3des/cbc/sha512 round trip of binary.bin
+  PASS: 3des/cbc/sha512 round trip of text.txt
+  PASS: 3des/cbc/sha512 round trip of empty.bin
+  PASS: 3des/cbc/sha512 round trip of block.bin
+  PASS: aes128/gcm/sha256 round trip of binary.bin
+  PASS: aes128/gcm/sha256 round trip of text.txt
+  PASS: aes128/gcm/sha256 round trip of empty.bin
+  PASS: aes128/gcm/sha256 round trip of block.bin
+  PASS: aes128/gcm/sha512 round trip of binary.bin
+  PASS: aes128/gcm/sha512 round trip of text.txt
+  PASS: aes128/gcm/sha512 round trip of empty.bin
+  PASS: aes128/gcm/sha512 round trip of block.bin
+  PASS: aes256/gcm/sha256 round trip of binary.bin
+  PASS: aes256/gcm/sha256 round trip of text.txt
+  PASS: aes256/gcm/sha256 round trip of empty.bin
+  PASS: aes256/gcm/sha256 round trip of block.bin
+  PASS: aes256/gcm/sha512 round trip of binary.bin
+  PASS: aes256/gcm/sha512 round trip of text.txt
+  PASS: aes256/gcm/sha512 round trip of empty.bin
+  PASS: aes256/gcm/sha512 round trip of block.bin
+== 2. Text given on the command line, decrypted to stdout ==
+  PASS: -text round trip via stdout
+== 3. stdin -> stdout pipe ==
+  PASS: stdin/stdout streaming round trip (text)
+  PASS: stdin/stdout round trip of binary with LF/CR/0x1A/NUL bytes
+== 4. Wrong password must fail and produce no output ==
+  PASS: cbc: wrong password rejected (rc=1), no output written
+      stderr: error: HMAC verification FAILED - wrong password or data tampered; not decrypting
+  PASS: gcm: wrong password rejected (rc=1), no output written
+      stderr: error: GCM tag verification FAILED - wrong password or data tampered; output discarded
+== 5. Tamper detection (HMAC / GCM tag) - decrypt must refuse ==
+      CBC-HMAC file: header[0..23] salt[24..39] HMAC[40..71] IV[72..87] ciphertext[88..183]
+  PASS: CBC-HMAC: flip byte in header (iteration count) (offset 11) -> rejected
+      stderr: error: HMAC verification FAILED - wrong password or data tampered; not decrypting
+  PASS: CBC-HMAC: flip byte in salt (offset 30) -> rejected
+      stderr: error: HMAC verification FAILED - wrong password or data tampered; not decrypting
+  PASS: CBC-HMAC: flip first byte of HMAC (offset 40) -> rejected
+      stderr: error: HMAC verification FAILED - wrong password or data tampered; not decrypting
+  PASS: CBC-HMAC: flip last byte of HMAC (offset 71) -> rejected
+      stderr: error: HMAC verification FAILED - wrong password or data tampered; not decrypting
+  PASS: CBC-HMAC: flip first byte of IV (offset 72) -> rejected
+      stderr: error: HMAC verification FAILED - wrong password or data tampered; not decrypting
+  PASS: CBC-HMAC: flip last byte of IV (offset 87) -> rejected
+      stderr: error: HMAC verification FAILED - wrong password or data tampered; not decrypting
+  PASS: CBC-HMAC: flip first byte of ciphertext (offset 88) -> rejected
+      stderr: error: HMAC verification FAILED - wrong password or data tampered; not decrypting
+  PASS: CBC-HMAC: flip last byte of ciphertext (offset 183) -> rejected
+      stderr: error: HMAC verification FAILED - wrong password or data tampered; not decrypting
+      GCM file:      header[0..23] salt[24..39] tag[40..55] IV[56..67] ciphertext[68..149]
+  PASS: GCM: flip byte in salt (AAD) (offset 30) -> rejected
+      stderr: error: GCM tag verification FAILED - wrong password or data tampered; output discarded
+  PASS: GCM: flip first byte of tag (offset 40) -> rejected
+      stderr: error: GCM tag verification FAILED - wrong password or data tampered; output discarded
+  PASS: GCM: flip last byte of tag (offset 55) -> rejected
+      stderr: error: GCM tag verification FAILED - wrong password or data tampered; output discarded
+  PASS: GCM: flip first byte of IV (offset 56) -> rejected
+      stderr: error: GCM tag verification FAILED - wrong password or data tampered; output discarded
+  PASS: GCM: flip first byte of ciphertext (offset 68) -> rejected
+      stderr: error: GCM tag verification FAILED - wrong password or data tampered; output discarded
+  PASS: GCM: flip last byte of ciphertext (offset 149) -> rejected
+      stderr: error: GCM tag verification FAILED - wrong password or data tampered; output discarded
+  PASS: truncated file rejected
+      stderr: error: truncated or corrupt file (length mismatch)
+  PASS: file with trailing garbage rejected
+== 5b. Independent check of the layout: metadata | HMAC | IV | ciphertext ==
+  PASS: aes256/sha256: header lengths sane (salt=16 hmac=32 iv=16 ct=96)
+  PASS: aes256/sha256: bytes [40..71] equal HMAC(Kh, metadata | IV | ciphertext) computed by openssl
+  PASS: aes256/sha256: openssl decrypts bytes [88..end] with IV from [72..87] to the original plaintext
+  PASS: aes128/sha512: header lengths sane (salt=16 hmac=64 iv=16 ct=96)
+  PASS: aes128/sha512: bytes [40..103] equal HMAC(Kh, metadata | IV | ciphertext) computed by openssl
+  PASS: aes128/sha512: openssl decrypts bytes [120..end] with IV from [104..119] to the original plaintext
+  PASS: 3des/sha256: header lengths sane (salt=16 hmac=32 iv=8 ct=88)
+  PASS: 3des/sha256: bytes [40..71] equal HMAC(Kh, metadata | IV | ciphertext) computed by openssl
+  PASS: 3des/sha256: openssl decrypts bytes [80..end] with IV from [72..79] to the original plaintext
+      HMAC stored in file : 6bbb3316ae52b723b760b87e41e1621aaa9ea38737fab20326bea3ae087ae940
+      HMAC from openssl   : 6bbb3316ae52b723b760b87e41e1621aaa9ea38737fab20326bea3ae087ae940
+== 6. Metadata is preserved in the header (info) ==
+  PASS: header carries version/cipher/hash/iterations/lengths; layout is salt, tag, IV, ciphertext
+      format version : 2
+      cipher         : 3DES
+      mode           : CBC-HMAC
+      hash           : SHA512
+      iterations     : 123456
+      salt_len       : 16   salt : 2e1e33685246bd23cc602e96e9143fa1
+      tag_len        : 64   hmac : 5eb4fdaca5ed721934aa5fae9cc33a745d758e593a82f85e9602fba5b14c8bef31bff67ee2522fb5e89f103781fa5a6eba68144f0255aaf78281d79f9c8955a1
+      iv_len         : 8   iv   : 81d51ba3cb4bfdf7
+      ciphertext_len : 88
+      file_len       : 200
+      layout         : header[0..23] salt[24..39] tag[40..103] iv[104..111] ciphertext[112..199]
+== 7. Randomised salt/IV: same plaintext+password gives different ciphertext ==
+  PASS: two encryptions differ
+== 8. Hashing matches coreutils ==
+  PASS: sha256 file
+  PASS: sha512 file
+  PASS: sha256("abc") test vector
+      sha256(abc) = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+== 9. Guard rails ==
+  PASS: 3DES+GCM refused
+  PASS: refuses to overwrite input file
+  PASS: input file left intact
+  PASS: iteration count below floor refused
+  PASS: non-encutil file refused (bad magic)
+== 10. Default iteration count (600k) end-to-end, timed ==
+  PASS: default settings round trip
+      cipher         : AES-256
+      mode           : GCM
+      hash           : SHA256
+      iterations     : 600000
+      ciphertext_len : 82
+      layout         : header[0..23] salt[24..39] tag[40..55] iv[56..67] ciphertext[68..149]
+      encrypt+decrypt wall time: 274 ms
+== 11. Cross-platform known-answer files (encrypted on Linux, committed in fixtures/) ==
+  PASS: decrypt 3des-cbc-sha256.enc and match plaintext.txt
+  PASS: decrypt aes128-cbc-sha256.enc and match plaintext.txt
+  PASS: decrypt aes128-gcm-sha256.enc and match plaintext.txt
+  PASS: decrypt aes256-cbc-sha512.enc and match plaintext.txt
+  PASS: decrypt aes256-gcm-sha512.enc and match plaintext.txt
+  PASS: old-layout file v1-aes256-cbc-sha512.enc is refused with a clear message
+  PASS: old-layout file v1-aes256-gcm-sha512.enc is refused with a clear message
+      stderr: error: this file uses the old v1 layout (tag at end); re-encrypt it with this version
+== 12. Performance and memory (Linux only) ==
+-- 12a. Environment
+      CPU    : Intel(R) Xeon(R) Processor @ 2.10GHz
+      cores  : 2
+      crypto CPU features: aes pclmulqdq sha_ni avx2 vaes
+      OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)
+-- 12b. Raw OpenSSL throughput, 16 KiB blocks, 1 s each (upper bound for encutil)
+      aes-128-gcm       16828.2 MB/s
+      aes-256-gcm       13581.0 MB/s
+      aes-128-cbc        1619.9 MB/s
+      aes-256-cbc        1127.0 MB/s
+      des-ede3-cbc         29.9 MB/s
+      sha256             1699.0 MB/s
+      sha512              645.4 MB/s
+      (running hyperfine benchmarks, about 20 s...)
+-- 12c. hyperfine: key-derivation cost at the default 600,000 iterations (tiny input, 5 runs)
+      PBKDF2-SHA256 x600k           139.5 ms  ±  17.0
+      PBKDF2-SHA512 x600k           333.3 ms  ±  31.8
+-- 12d. hyperfine: bulk throughput, 64 MiB file, 1,000 iterations so the KDF is negligible (3 runs)
+      (mean ± stddev; includes reading and writing the files)
+      encrypt AES-128-GCM           142.4 ms  ±  15.0     449.5 MB/s
+      encrypt AES-256-GCM           159.7 ms  ±  11.6     400.8 MB/s
+      encrypt AES-128-CBC-HMAC      246.6 ms  ±  24.9     259.6 MB/s
+      encrypt AES-256-CBC-HMAC      258.7 ms  ±  12.3     247.4 MB/s
+      encrypt 3DES-CBC-HMAC        2478.7 ms  ±  84.8      25.8 MB/s
+      decrypt AES-256-GCM           140.6 ms  ±   6.3     455.3 MB/s
+      decrypt AES-256-CBC-HMAC      201.8 ms  ±   5.4     317.1 MB/s
+  PASS: default 600k-iteration KDF costs >= 50 ms (iteration count is really applied)
+  PASS: PBKDF2-SHA512 costs more per iteration than PBKDF2-SHA256
+  PASS: AES-256-GCM encrypts bulk data faster than 3DES-CBC-HMAC
+  PASS: AES-256-GCM is at least as fast as AES-256-CBC-HMAC (within 10%)
+-- 12e. perf stat: default settings (AES-256-GCM, PBKDF2-SHA256 x600k), 3 runs
+      147.53 msec task-clock                       #    0.991 CPUs utilized               ( +-  3.41% )
+      <not supported>      cycles                                                                
+      <not supported>      instructions                                                          
+      0.14879 +- 0.00486 seconds time elapsed  ( +-  3.27% )
+-- 12f. perf record: where the time goes
+      [tiny file, default 600k iterations] time by library:
+         81.63%  libcrypto.so.3
+         16.70%  libc.so.6
+          0.93%  [kernel.kallsyms]
+          0.74%  ld-linux-x86-64.so.2
+      [tiny file, default 600k iterations] hottest functions:
+          8.35%  malloc
+          7.05%  OPENSSL_cleanse
+          4.82%  _int_free
+          4.64%  EVP_MD_CTX_copy_ex
+          2.97%  SHA256_Final
+          2.97%  cfree@GLIBC_2.2.5
+  PASS: small-file encryption time is dominated by libcrypto/PBKDF2 (81.63% of samples)
+      [64 MiB, AES-256-GCM, 1k iterations] time by library:
+         79.89%  [kernel.kallsyms]
+         16.09%  libcrypto.so.3
+          2.93%  libc.so.6
+          1.10%  ld-linux-x86-64.so.2
+      [64 MiB, AES-256-GCM, 1k iterations] hottest functions:
+         13.16%  copy_folio_from_iter_atomic
+         11.52%  exc_page_fault
+         11.33%  clear_page_erms
+          7.68%  OPENSSL_cleanse
+          7.50%  _copy_to_iter
+          7.31%  _raw_spin_lock
+      [64 MiB, 3DES-CBC-HMAC, 1k iterations] time by library:
+         94.84%  libcrypto.so.3
+          5.02%  [kernel.kallsyms]
+          0.10%  libc.so.6
+          0.03%  ld-linux-x86-64.so.2
+      [64 MiB, 3DES-CBC-HMAC, 1k iterations] hottest functions:
+         84.18%  DES_encrypt2
+          4.66%  DES_ede3_cbc_encrypt
+          3.25%  DES_encrypt3
+          0.88%  exc_page_fault
+          0.82%  copy_folio_from_iter_atomic
+          0.73%  0x0000000000339e89
+      (unnamed libcrypto addresses are OpenSSL's hand-written assembly, e.g. AES-NI/SHA-NI kernels)
+-- 12g. valgrind memcheck (fails on invalid reads/writes, uninitialised use, or definite leaks)
+  PASS: valgrind clean: gcm encrypt
+  PASS: valgrind clean: gcm decrypt
+  PASS: valgrind clean: gcm wrong-password error path
+  PASS: valgrind clean: cbc encrypt
+  PASS: valgrind clean: cbc decrypt
+  PASS: valgrind clean: cbc wrong-password error path
+  PASS: valgrind clean: sha512 hash
+
+RESULTS: 100 passed, 0 failed
