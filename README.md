@@ -8,9 +8,10 @@ one OS decrypt on the other: the format and key derivation are identical.
 ```
 sudo apt install build-essential libssl-dev
 make            # builds ./encutil
-make test       # full suite: 97 functional checks + 12 performance/memory checks
+make test       # full suite: 134 functional checks + 12 performance/memory checks
 make test-quick # functional checks only (skips perf/valgrind, ~15 s)
 make perf       # performance/memory section only
+make test-large # opt-in: 1 GiB and 2.5 GiB round trips (needs ~6 GB RAM, ~8 GB disk)
 ./encutil bench # PBKDF2 timing table
 ```
 
@@ -120,7 +121,7 @@ prints the exact byte range of every field.
 | offset | size | field | notes |
 |---|---|---|---|
 | 0 | 4 | magic | `"ENCU"` |
-| 4 | 1 | version | 2 (v1 had the tag at the end; v1 files are refused) |
+| 4 | 1 | version | 1 |
 | 5 | 1 | cipher id | 1=AES-128, 2=AES-256, 3=3DES |
 | 6 | 1 | mode id | 1=CBC-HMAC, 2=GCM |
 | 7 | 1 | hash id | 1=SHA-256, 2=SHA-512 |
@@ -260,11 +261,55 @@ command-line tool and the documented byte ranges; an independent GCM check
 (openssl re-derives Ke and decrypts the ciphertext with plain AES-CTR, and
 Python's `cryptography` AES-GCM verifies the tag with AAD = header ‖ salt;
 the Python part is skipped if `python3-cryptography` isn't installed, giving
-94 functional checks instead of 97); refusal of old-layout (v1)
-files; header metadata
+131 functional checks instead of 134); header metadata
 preservation; salt/IV randomness; SHA-256/512 against coreutils and the
 `"abc"` test vector; 3DES+GCM refusal; input-file overwrite refusal; and a timed
 default-settings run. The binary was also checked clean under ASan/UBSan.
+
+### Invalid and unusual inputs (section 9b)
+
+Every bad input must give exit code 1 with a message, never a crash, and no
+output file: a 0-byte file, files shorter than the header, header-only and
+salt-only files, correct magic followed by random bytes, and a valid file with
+each header field corrupted in turn (version, cipher, mode, hash, salt/IV/tag
+lengths, ciphertext length, iteration count of 0 and of 4,294,967,295, and
+3DES claimed with GCM). Bad command lines are covered too: missing input,
+directory as input, missing output folder, empty password, out-of-range or
+non-numeric iteration count, unknown cipher, unknown command.
+
+Unusual but valid inputs must round-trip: plaintext lengths on each side of
+the block boundary for AES and 3DES, a 20 MiB file (more than one internal
+16 MiB chunk), all-zero data, an input that is itself an encutil file, file
+names with spaces, and passwords with spaces, non-ASCII characters, quotes or
+300 characters.
+
+These tests found one real bug: a file whose mode byte was neither CBC-HMAC
+nor GCM was decrypted as CBC with the HMAC check skipped. Unknown modes are
+now refused, and every non-GCM file goes through the HMAC check.
+
+### Large files (`large_tests.sh`, opt-in via `make test-large`)
+
+Round-trips 1 GiB and 2.5 GiB of random data in AES-256-GCM and
+AES-256-CBC-HMAC, and checks that one flipped byte near the end is rejected.
+Sizes are set with `LARGE_SIZES_MB="1024 4096"`, and
+`LARGE_FILE=/path/to/file.iso` adds a file of your own. A size that doesn't
+fit in free memory or disk is skipped. Sample output is in
+`large_test_output.txt`.
+
+### Limits
+
+| Limit | Value | Reason |
+|---|---|---|
+| File size | Bounded by RAM: about 2.2x the file size must be free | Input and output are both held in memory (allowed by the assignment) |
+| AES-GCM | About 64 GiB per file, refused above that | GCM's limit for one key and IV |
+| 3DES | Warning above 1 GiB | 64-bit block (Sweet32) |
+| Iterations | 1,000 to 2,147,483,647 | Lower bound is a safety floor; upper bound is OpenSSL's `int` |
+| Password | 1 to 511 characters at the prompt; empty is refused | Prompt buffer size |
+| Empty input | Allowed | Encrypts to a valid file and decrypts back to 0 bytes |
+
+Earlier versions passed the whole file to OpenSSL in one call, whose length is
+a 32-bit `int`, so files of 2 GiB or more failed (GCM) or crashed (CBC). Data
+is now fed in 16 MiB chunks.
 
 ### Performance and memory section (`perf_tests.sh`, Linux only)
 

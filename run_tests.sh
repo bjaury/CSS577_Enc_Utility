@@ -189,7 +189,7 @@ $E encrypt -in $T/text.txt -out $T/meta.enc -c 3des -m cbc -H sha512 -i 123456 -
 $E info -in $T/meta.enc > $T/meta.txt
 grep -q '3DES' $T/meta.txt && grep -q 'SHA512' $T/meta.txt && grep -q 'iterations     : 123456' $T/meta.txt \
   && grep -q 'iv_len         : 8 ' $T/meta.txt && grep -q 'tag_len        : 64 ' $T/meta.txt \
-  && grep -q 'format version : 2' $T/meta.txt \
+  && grep -q 'format version : 1' $T/meta.txt \
   && grep -q 'salt\[24..39\] tag\[40..103\] iv\[104..111\] ciphertext\[112..' $T/meta.txt
 check $? "header carries version/cipher/hash/iterations/lengths; layout is salt, tag, IV, ciphertext"
 sed 's/^/      /' $T/meta.txt
@@ -212,6 +212,101 @@ cmp -s $T/text.txt <(printf 'The quick brown fox jumps over the lazy dog.\nLine 
 $E encrypt -in $T/text.txt -out $T/x.enc -i 10 -p "$PW" 2>/dev/null; [ $? -ne 0 ]; check $? "iteration count below floor refused"
 $E decrypt -in $T/text.txt -out $T/x.dec -p "$PW" 2>/dev/null; [ $? -ne 0 ]; check $? "non-encutil file refused (bad magic)"
 
+echo "== 9b. Invalid, malformed and unusual inputs =="
+# Every bad input must be refused cleanly: exit code 1 (an error message),
+# never a crash (139 = segfault, 134 = abort), and no output file.
+refuse() {   # $1 = label, $2 = file to decrypt
+  rm -f $T/edge.dec
+  $E decrypt -in "$2" -out $T/edge.dec -p "$PW" 2>$T/edge.err; local rc=$?
+  [ $rc -eq 1 ] && [ ! -e $T/edge.dec ]
+  check $? "$1 -> refused (rc=$rc: $(head -1 $T/edge.err | cut -c1-70))"
+  $E info -in "$2" >/dev/null 2>&1; rc=$?
+  [ $rc -le 1 ] || bad "$1: 'info' crashed (rc=$rc)"
+}
+setbyte() {  # $1 = file, $2 = offset, $3 = value (decimal)
+  printf "\\x$(printf %02x $3)" | dd of=$1 bs=1 seek=$2 conv=notrunc 2>/dev/null
+}
+$E encrypt -in $T/text.txt -out $T/good.enc -c aes256 -m cbc -H sha256 -i $ITERS -p "$PW" 2>/dev/null
+
+echo "-- files that are not valid encutil output"
+: > $T/zero.enc;                                   refuse "decrypt a 0-byte file" $T/zero.enc
+head -c 10 $T/good.enc > $T/tiny.enc;              refuse "decrypt a 10-byte file (shorter than the header)" $T/tiny.enc
+head -c 24 $T/good.enc > $T/hdronly.enc;           refuse "decrypt a file that is only the 24-byte header" $T/hdronly.enc
+head -c 40 $T/good.enc > $T/nosalt.enc;            refuse "decrypt a file cut off right after the salt" $T/nosalt.enc
+{ printf 'ENCU'; head -c 500 /dev/urandom; } > $T/garbage.enc
+                                                   refuse "decrypt correct magic followed by random bytes" $T/garbage.enc
+head -c 300 /dev/zero > $T/zeros.enc;              refuse "decrypt 300 zero bytes" $T/zeros.enc
+refuse "decrypt the plaintext file itself" $T/binary.bin
+
+echo "-- valid file with one header field corrupted"
+craft() { cp $T/good.enc $T/craft.enc; setbyte $T/craft.enc $2 $3; refuse "$1" $T/craft.enc; }
+craft "version byte = 99"                  4 99
+craft "cipher id = 9 (unknown)"            5 9
+craft "mode id = 7 (unknown)"              6 7
+craft "hash id = 5 (unknown)"              7 5
+craft "salt length = 0"                   12 0
+craft "IV length = 3"                     13 3
+craft "tag length = 5"                    14 5
+craft "ciphertext length = huge"          16 255
+cp $T/good.enc $T/craft.enc; for o in 8 9 10 11; do setbyte $T/craft.enc $o 0; done
+refuse "iteration count = 0" $T/craft.enc
+cp $T/good.enc $T/craft.enc; for o in 8 9 10 11; do setbyte $T/craft.enc $o 255; done
+refuse "iteration count = 4294967295 (refused at once, no long key derivation)" $T/craft.enc
+cp $T/good.enc $T/craft.enc; setbyte $T/craft.enc 5 3; setbyte $T/craft.enc 6 2
+refuse "header claims 3DES with GCM" $T/craft.enc
+
+echo "-- bad command-line input"
+rc_of() { "$@" >/dev/null 2>&1; echo $?; }
+[ "$(rc_of $E decrypt -in $T/does-not-exist.enc -out $T/x.dec -p "$PW")" -eq 1 ]; check $? "input file does not exist -> error"
+rc=$(rc_of $E encrypt -in $T -out $T/x.enc -i $ITERS -p "$PW"); [ $rc -ne 0 ] && [ $rc -lt 128 ]; check $? "input is a directory -> error, no crash (rc=$rc)"
+[ "$(rc_of $E encrypt -in $T/text.txt -out $T/no-such-dir/x.enc -i $ITERS -p "$PW")" -eq 1 ]; check $? "output folder does not exist -> error"
+[ "$(rc_of $E encrypt -in $T/text.txt -out $T/x.enc -i $ITERS -p "")" -eq 1 ]; check $? "empty password refused"
+[ "$(rc_of $E encrypt -in $T/text.txt -out $T/x.enc -i 3000000000 -p "$PW")" -eq 1 ]; check $? "iteration count above 2147483647 refused"
+[ "$(rc_of $E encrypt -in $T/text.txt -out $T/x.enc -i abc -p "$PW")" -eq 1 ]; check $? "non-numeric iteration count refused"
+[ "$(rc_of $E encrypt -in $T/text.txt -out $T/x.enc -c blowfish -p "$PW")" -eq 1 ]; check $? "unknown cipher name refused"
+[ "$(rc_of $E frobnicate)" -eq 2 ]; check $? "unknown command prints usage (rc=2)"
+[ "$(rc_of $E)" -eq 2 ]; check $? "no arguments prints usage (rc=2)"
+
+echo "-- unusual but valid inputs must still round-trip"
+rt() {  # $1 = label, $2 = input file, rest = encrypt options
+  local label=$1 in=$2; shift 2
+  $E encrypt -in "$in" -out $T/rt.enc -i $ITERS "$@" -p "$PW" 2>/dev/null &&
+  $E decrypt -in $T/rt.enc -out $T/rt.dec -p "$PW" 2>/dev/null && cmp -s "$in" $T/rt.dec
+  check $? "$label"; rm -f $T/rt.enc $T/rt.dec
+}
+for n in 1 7 8 9 15 16 17 31 32 33; do head -c $n /dev/urandom > $T/len$n.bin; done
+ok_all=0
+for n in 1 15 16 17 31 32 33; do
+  for cm in "aes128 cbc" "aes256 cbc" "aes256 gcm"; do set -- $cm
+    $E encrypt -in $T/len$n.bin -out $T/l.enc -c $1 -m $2 -i $ITERS -p "$PW" 2>/dev/null && $E decrypt -in $T/l.enc -out $T/l.dec -p "$PW" 2>/dev/null && cmp -s $T/len$n.bin $T/l.dec || ok_all=1
+  done
+done
+check $ok_all "AES: plaintexts of 1, 15, 16, 17, 31, 32, 33 bytes (around the 16-byte block boundary)"
+ok_all=0
+for n in 1 7 8 9 15 16 17; do
+  $E encrypt -in $T/len$n.bin -out $T/l.enc -c 3des -m cbc -i $ITERS -p "$PW" 2>/dev/null && $E decrypt -in $T/l.enc -out $T/l.dec -p "$PW" 2>/dev/null && cmp -s $T/len$n.bin $T/l.dec || ok_all=1
+done
+check $ok_all "3DES: plaintexts of 1, 7, 8, 9, 15, 16, 17 bytes (around the 8-byte block boundary)"
+head -c 20971520 /dev/urandom > $T/20mb.bin
+rt "20 MiB file, AES-256-GCM (spans more than one 16 MiB internal chunk)" $T/20mb.bin -c aes256 -m gcm
+rt "20 MiB file, AES-256-CBC-HMAC (spans more than one internal chunk)"   $T/20mb.bin -c aes256 -m cbc
+rt "20 MiB file, 3DES-CBC-HMAC (spans more than one internal chunk)"      $T/20mb.bin -c 3des -m cbc
+rm -f $T/20mb.bin
+head -c 65536 /dev/zero > $T/allzero.bin;   rt "64 KiB of zero bytes" $T/allzero.bin -m cbc
+rt "input that is itself an encutil file (encrypting twice)" $T/good.enc -m gcm
+cp $T/text.txt "$T/name with spaces & (odd) chars.txt"
+rt "file name with spaces and punctuation" "$T/name with spaces & (odd) chars.txt" -m gcm
+UPW='pässwörd with spaces, 日本語 and "quotes" $x'
+$E encrypt -in $T/text.txt -out $T/u.enc -i $ITERS -p "$UPW" 2>/dev/null && $E decrypt -in $T/u.enc -out $T/u.dec -p "$UPW" 2>/dev/null && cmp -s $T/text.txt $T/u.dec
+check $? "password with spaces, non-ASCII characters and quotes"
+LPW=$(head -c 300 /dev/zero | tr '\0' 'k')
+$E encrypt -in $T/text.txt -out $T/u.enc -i $ITERS -p "$LPW" 2>/dev/null && $E decrypt -in $T/u.enc -out $T/u.dec -p "$LPW" 2>/dev/null && cmp -s $T/text.txt $T/u.dec
+check $? "300-character password (longer than the hash block size)"
+rm -f $T/u2.dec; $E decrypt -in $T/u.enc -out $T/u2.dec -p "${LPW}k" 2>/dev/null; [ $? -eq 1 ] && [ ! -e $T/u2.dec ]
+check $? "301-character password that differs only in the last character is rejected"
+[ "$($E hash -in $T/empty.bin -H sha256)" = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" ]
+check $? "sha256 of an empty file matches the published value"
+
 echo "== 10. Default iteration count (600k) end-to-end, timed =="
 s=$(date +%s%N)
 $E encrypt -in $T/text.txt -out $T/def.enc -p "$PW" 2>/dev/null && $E decrypt -in $T/def.enc -out $T/def.dec -p "$PW" 2>/dev/null && cmp -s $T/text.txt $T/def.dec
@@ -228,13 +323,6 @@ if [ -d $FX ]; then
     $E decrypt -in $f -out $T/fx.dec -p "$PW" 2>/dev/null && cmp -s $FX/plaintext.txt $T/fx.dec
     check $? "decrypt $(basename $f) and match plaintext.txt"
   done
-  for f in $FX/old-format/*.enc; do
-    rm -f $T/old.dec
-    $E decrypt -in $f -out $T/old.dec -p "$PW" 2>$T/old.err
-    [ $? -ne 0 ] && [ ! -e $T/old.dec ] && grep -q 'old v1 layout' $T/old.err
-    check $? "old-layout file $(basename $f) is refused with a clear message"
-  done
-  echo "      stderr: $(head -1 $T/old.err)"
 else
   echo "  (skipped: no fixtures/ directory)"
 fi

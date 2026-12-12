@@ -54,7 +54,7 @@
 /* File format                                                        */
 /* ------------------------------------------------------------------ */
 #define MAGIC          "ENCU"
-#define FORMAT_VERSION 2   /* v2: tag moved from end of file to right after the salt */
+#define FORMAT_VERSION 1
 #define SALT_LEN       16
 #define GCM_TAG_LEN    16
 #define DEFAULT_ITERS  600000
@@ -91,6 +91,10 @@ enum hash_id   { HASH_SHA256 = 1, HASH_SHA512 = 2 };
  */
 #define HDR_LEN 24
 
+/* OpenSSL's EVP update calls take an int length, so data is fed in pieces.
+ * Without this, inputs of 2 GiB or more overflow the int. */
+#define CHUNK ((size_t)16 * 1024 * 1024)
+
 struct params {
     int cipher, mode, hash;
     uint32_t iterations;
@@ -98,6 +102,9 @@ struct params {
 
 static const EVP_CIPHER *cipher_of(int cipher, int mode)
 {
+    /* Only the two defined modes are valid. Anything else must be refused,
+     * otherwise an unknown mode byte would be treated as CBC without a MAC. */
+    if (mode != MODE_CBC_HMAC && mode != MODE_GCM) return NULL;
     switch (cipher) {
     case CIPHER_AES128: return mode == MODE_GCM ? EVP_aes_128_gcm() : EVP_aes_128_cbc();
     case CIPHER_AES256: return mode == MODE_GCM ? EVP_aes_256_gcm() : EVP_aes_256_cbc();
@@ -262,6 +269,9 @@ static uint8_t *encrypt_buf(const struct params *p, const char *password,
     size_t blk = (size_t)EVP_CIPHER_block_size(ciph);
     size_t ctcap = ptlen + blk;                               /* PKCS#7 padding room */
 
+    /* NIST SP 800-38D limit for one GCM key/IV pair: 2^39 - 256 bits */
+    if (p->mode == MODE_GCM && (uint64_t)ptlen > 0xFFFFFFFE0ull)
+        die("input too large for AES-GCM (limit is about 64 GiB per file)");
     if (p->cipher == CIPHER_3DES && ptlen > (1ull << 30))
         fprintf(stderr, "warning: 3DES has a 64-bit block; encrypting >1 GiB under one key is unsafe (Sweet32)\n");
 
@@ -284,7 +294,8 @@ static uint8_t *encrypt_buf(const struct params *p, const char *password,
 
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
     if (!ctx) die("EVP_CIPHER_CTX_new");
-    int len = 0, ctlen = 0;
+    int len = 0;
+    size_t ctlen = 0;
 
     if (p->mode == MODE_GCM) {
         if (EVP_EncryptInit_ex(ctx, ciph, NULL, NULL, NULL) != 1 ||
@@ -309,11 +320,15 @@ static uint8_t *encrypt_buf(const struct params *p, const char *password,
     if (p->mode == MODE_GCM) {
         if (EVP_EncryptUpdate(ctx, NULL, &len, out, HDR_LEN + SALT_LEN) != 1) die("GCM AAD");
     }
-    if (EVP_EncryptUpdate(ctx, pct, &len, pt, (int)ptlen) != 1) die("EncryptUpdate");
-    ctlen = len;
+    for (size_t off = 0; off < ptlen; ) {
+        size_t n = ptlen - off < CHUNK ? ptlen - off : CHUNK;
+        if (EVP_EncryptUpdate(ctx, pct + ctlen, &len, pt + off, (int)n) != 1) die("EncryptUpdate");
+        ctlen += (size_t)len;
+        off += n;
+    }
     if (EVP_EncryptFinal_ex(ctx, pct + ctlen, &len) != 1) die("EncryptFinal");
-    ctlen += len;
-    if ((size_t)ctlen != ct_final) die("internal: ciphertext length mismatch");
+    ctlen += (size_t)len;
+    if (ctlen != ct_final) die("internal: ciphertext length mismatch");
 
     /* The tag is only known now, after encryption; write it into the slot
      * reserved between the salt and the IV. */
@@ -325,7 +340,7 @@ static uint8_t *encrypt_buf(const struct params *p, const char *password,
         uint8_t mac[EVP_MAX_MD_SIZE]; size_t hl;
         hmac_compute(p->hash, kh, khlen,
                      out, (size_t)(ptag - out),          /* header | salt      */
-                     piv, ivlen + (size_t)ctlen,         /* iv | ciphertext    */
+                     piv, ivlen + ctlen,                 /* iv | ciphertext    */
                      mac, &hl);
         if (hl != taglen) die("internal: hmac length");
         memcpy(ptag, mac, taglen);
@@ -334,7 +349,7 @@ static uint8_t *encrypt_buf(const struct params *p, const char *password,
     OPENSSL_cleanse(ke, sizeof ke);
     OPENSSL_cleanse(kh, sizeof kh);
 
-    *outlen = (size_t)(pct - out) + (size_t)ctlen;
+    *outlen = (size_t)(pct - out) + ctlen;
     return out;
 }
 
@@ -345,7 +360,6 @@ static uint8_t *decrypt_buf(const char *password, const uint8_t *in, size_t inle
                             size_t *outlen, int verbose)
 {
     if (inlen < HDR_LEN || memcmp(in, MAGIC, 4) != 0) die("not an encutil file (bad magic)");
-    if (in[4] == 1) die("this file uses the old v1 layout (tag at end); re-encrypt it with this version");
     if (in[4] != FORMAT_VERSION) die("unsupported format version");
 
     struct params p = { .cipher = in[5], .mode = in[6], .hash = in[7], .iterations = get32(in + 8) };
@@ -357,7 +371,7 @@ static uint8_t *decrypt_buf(const char *password, const uint8_t *in, size_t inle
     if (saltlen != SALT_LEN || ivlen != (size_t)EVP_CIPHER_iv_length(ciph)) die("bad salt/iv length");
     size_t exp_tag = p.mode == MODE_GCM ? GCM_TAG_LEN : (size_t)EVP_MD_size(md_of(p.hash));
     if (taglen != exp_tag) die("bad tag length");
-    if (p.iterations == 0) die("bad iteration count");
+    if (p.iterations == 0 || p.iterations > 0x7fffffffu) die("bad iteration count");
     size_t fixed = HDR_LEN + saltlen + taglen + ivlen;
     if (inlen < fixed || ctlen != (uint64_t)(inlen - fixed)) die("truncated or corrupt file (length mismatch)");
 
@@ -374,7 +388,8 @@ static uint8_t *decrypt_buf(const char *password, const uint8_t *in, size_t inle
     derive_keys(&p, password, salt, ke, &kelen, kh, &khlen);
 
     /* ---- Step 1: verify authentication BEFORE touching the cipher ---- */
-    if (p.mode == MODE_CBC_HMAC) {
+    /* Every non-GCM file is HMAC-verified here; there is no path that skips it. */
+    if (p.mode != MODE_GCM) {
         uint8_t calc[EVP_MAX_MD_SIZE]; size_t cl;
         hmac_compute(p.hash, kh, khlen,
                      in, (size_t)(tag - in),             /* header | salt      */
@@ -390,11 +405,12 @@ static uint8_t *decrypt_buf(const char *password, const uint8_t *in, size_t inle
     }
 
     /* ---- Step 2: decrypt ---- */
-    uint8_t *out = malloc(ctlen + 1);
+    uint8_t *out = malloc((size_t)ctlen + 64);
     if (!out) die("out of memory");
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
     if (!ctx) die("EVP_CIPHER_CTX_new");
-    int len = 0, ptlen = 0;
+    int len = 0;
+    size_t ptlen = 0;
 
     if (p.mode == MODE_GCM) {
         if (EVP_DecryptInit_ex(ctx, ciph, NULL, NULL, NULL) != 1 ||
@@ -405,8 +421,12 @@ static uint8_t *decrypt_buf(const char *password, const uint8_t *in, size_t inle
     } else {
         if (EVP_DecryptInit_ex(ctx, ciph, NULL, ke, iv) != 1) die("DecryptInit");
     }
-    if (EVP_DecryptUpdate(ctx, out, &len, ct, (int)ctlen) != 1) die("DecryptUpdate");
-    ptlen = len;
+    for (size_t off = 0; off < (size_t)ctlen; ) {
+        size_t n = (size_t)ctlen - off < CHUNK ? (size_t)ctlen - off : CHUNK;
+        if (EVP_DecryptUpdate(ctx, out + ptlen, &len, ct + off, (int)n) != 1) die("DecryptUpdate");
+        ptlen += (size_t)len;
+        off += n;
+    }
     if (p.mode == MODE_GCM) {
         if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, GCM_TAG_LEN, (void *)tag) != 1) die("set tag");
     }
@@ -421,12 +441,12 @@ static uint8_t *decrypt_buf(const char *password, const uint8_t *in, size_t inle
             ? "GCM tag verification FAILED - wrong password or data tampered; output discarded"
             : "decryption failed");
     }
-    ptlen += len;
+    ptlen += (size_t)len;
     if (p.mode == MODE_GCM && verbose) fprintf(stderr, "GCM tag verified OK\n");
     EVP_CIPHER_CTX_free(ctx);
     OPENSSL_cleanse(ke, sizeof ke);
     OPENSSL_cleanse(kh, sizeof kh);
-    *outlen = (size_t)ptlen;
+    *outlen = ptlen;
     return out;
 }
 
@@ -559,6 +579,7 @@ static void do_info(const uint8_t *in, size_t inlen)
 {
     if (inlen < HDR_LEN || memcmp(in, MAGIC, 4) != 0) die("not an encutil file");
     if (in[4] != FORMAT_VERSION) die("unsupported format version");
+    if (!cipher_of(in[5], in[6]) || (in[7] != HASH_SHA256 && in[7] != HASH_SHA512)) die("unknown algorithm in header");
     if (inlen < (size_t)HDR_LEN + in[12] + in[14] + in[13]) die("truncated file");
     int c = in[5], m = in[6], h = in[7];
     const uint8_t *salt = in + HDR_LEN, *tag = salt + in[12], *iv = tag + in[14];
@@ -604,7 +625,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "-v")) verbose = 1;
         else if (!strcmp(a, "-i") && v) {
             long long n = atoll(argv[++i]);
-            if (n < 1000 || n > 0xffffffffLL) die("-i must be between 1000 and 2^32-1");
+            if (n < 1000 || n > 0x7fffffffLL) die("-i must be between 1000 and 2147483647");
             p.iterations = (uint32_t)n;
         }
         else if (!strcmp(a, "-c") && v) {
@@ -661,6 +682,7 @@ int main(int argc, char **argv)
         }
         if (in && strcmp(in, "-") && !strcmp(in, out)) die("refusing to overwrite input file");
         if (!pw) pw = prompt_password(1);
+        if (!*pw) die("empty password not allowed");
         size_t ol; uint8_t *o = encrypt_buf(&p, pw, d, n, &ol);
         write_all(out, o, ol);
         if (strcmp(out, "-"))
@@ -686,6 +708,7 @@ int main(int argc, char **argv)
         }
         if (strcmp(in, "-") && !strcmp(in, out)) die("refusing to overwrite input file");
         if (!pw) pw = prompt_password(0);
+        if (!*pw) die("empty password not allowed");
         size_t ol; uint8_t *o = decrypt_buf(pw, d, n, &ol, verbose);
         write_all(out, o, ol);
         if (strcmp(out, "-")) fprintf(stderr, "decrypted %zu bytes -> %s\n", ol, out);
