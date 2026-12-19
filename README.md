@@ -8,7 +8,7 @@ one OS decrypt on the other: the format and key derivation are identical.
 ```
 sudo apt install build-essential libssl-dev
 make            # builds ./encutil
-make test       # full suite: 134 functional checks + 12 performance/memory checks
+make test       # full suite: 141 functional checks + 12 performance/memory checks
 make test-quick # functional checks only (skips perf/valgrind, ~15 s)
 make perf       # performance/memory section only
 make test-large # opt-in: 1 GiB and 2.5 GiB round trips (needs ~6 GB RAM, ~8 GB disk)
@@ -261,7 +261,10 @@ command-line tool and the documented byte ranges; an independent GCM check
 (openssl re-derives Ke and decrypts the ciphertext with plain AES-CTR, and
 Python's `cryptography` AES-GCM verifies the tag with AAD = header ‖ salt;
 the Python part is skipped if `python3-cryptography` isn't installed, giving
-131 functional checks instead of 134); header metadata
+138 functional checks instead of 141); iteration counts above the default
+(1,000,000 and 16,909,060 = 0x01020304, which uses all four bytes of the
+header field), each round-tripped and checked against `openssl` PBKDF2 run
+with exactly that count; header metadata
 preservation; salt/IV randomness; SHA-256/512 against coreutils and the
 `"abc"` test vector; 3DES+GCM refusal; input-file overwrite refusal; and a timed
 default-settings run. The binary was also checked clean under ASan/UBSan.

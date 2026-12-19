@@ -93,8 +93,8 @@
   PASS: 3des/sha256: header lengths sane (salt=16 hmac=32 iv=8 ct=88)
   PASS: 3des/sha256: bytes [40..71] equal HMAC(Kh, metadata | IV | ciphertext) computed by openssl
   PASS: 3des/sha256: openssl decrypts bytes [80..end] with IV from [72..79] to the original plaintext
-      HMAC stored in file : 5708941867aa1ff7b70a407d44d58668bc80c741b4722d1b57b07adcce619382
-      HMAC from openssl   : 5708941867aa1ff7b70a407d44d58668bc80c741b4722d1b57b07adcce619382
+      HMAC stored in file : 4bc5079fbd10d0aa1c852c8604018fa056e17800020346b3073f70e8f0eca97d
+      HMAC from openssl   : 4bc5079fbd10d0aa1c852c8604018fa056e17800020346b3073f70e8f0eca97d
 == 5c. Independent check of GCM: key derivation, field positions and tag ==
   PASS: aes256/gcm/sha256: header lengths sane (salt=16 tag=16 iv=12 ct=82 = plaintext length)
   PASS: aes256/gcm/sha256: Ke = PBKDF2(password, salt) re-derived by openssl decrypts bytes [68..end] (AES-CTR from IV at [56..67])
@@ -105,8 +105,8 @@
   PASS: aes256/gcm/sha512: header lengths sane (salt=16 tag=16 iv=12 ct=82 = plaintext length)
   PASS: aes256/gcm/sha512: Ke = PBKDF2(password, salt) re-derived by openssl decrypts bytes [68..end] (AES-CTR from IV at [56..67])
   PASS: aes256/gcm/sha512: python AES-GCM accepts tag at [40..55] with AAD = header | salt and returns the plaintext
-      Ke from openssl     : 8fef4aa0ba7354e91bfe45ecb9fc08e3313bc79ba8e2f7391e460a72823c7682
-      GCM tag in file     : a65811b8259e290203807d2c50f79327
+      Ke from openssl     : 2c4e421c4e7e829741ab673f5cfae2de263fc7b16f1174910384a41a094f8e44
+      GCM tag in file     : 0afa6b44090976769ab85caa0599f296
 == 6. Metadata is preserved in the header (info) ==
   PASS: header carries version/cipher/hash/iterations/lengths; layout is salt, tag, IV, ciphertext
       format version : 1
@@ -114,9 +114,9 @@
       mode           : CBC-HMAC
       hash           : SHA512
       iterations     : 123456
-      salt_len       : 16   salt : 0a65b81569b38113db9dcd8047a55d41
-      tag_len        : 64   hmac : 3a36cf471497119e41492c5b0ce64683369e89d1b66c5b430b4973310a87f61f1c4d5048524718950ae5468f25eedc33e2b29b658f7e092547591c5ec7b890f6
-      iv_len         : 8   iv   : 1779188b59b1b77a
+      salt_len       : 16   salt : 9a905f9fcacb72c8ae7ad927587abf0e
+      tag_len        : 64   hmac : d0f16429850c2bab200ca0bf995058d3f22dbf68ec6e9deb4ae74f70d55d4c87591ebc7b2a7f2b7ef4a32e5240f6dd3a198f59453d831bec45d136aa5816547d
+      iv_len         : 8   iv   : 8cee2e41713490e4
       ciphertext_len : 88
       file_len       : 200
       layout         : header[0..23] salt[24..39] tag[40..103] iv[104..111] ciphertext[112..199]
@@ -185,7 +185,15 @@
       iterations     : 600000
       ciphertext_len : 82
       layout         : header[0..23] salt[24..39] tag[40..55] iv[56..67] ciphertext[68..149]
-      encrypt+decrypt wall time: 377 ms
+      encrypt+decrypt wall time: 267 ms
+== 10b. Iteration counts above the default ==
+  PASS: -i 1000000: round trip (433 ms for encrypt + decrypt)
+  PASS: -i 1000000: header reports 1000000 iterations
+  PASS: -i 1000000: openssl PBKDF2 with exactly 1000000 iterations reproduces the file's HMAC
+  PASS: -i 16909060: round trip (7094 ms for encrypt + decrypt)
+  PASS: -i 16909060: header reports 16909060 iterations
+  PASS: -i 16909060: bytes 8-11 of the file are 01 02 03 04 (big-endian, all 4 bytes used; got 01020304)
+  PASS: -i 16909060: openssl PBKDF2 with exactly 16909060 iterations reproduces the file's HMAC
 == 11. Cross-platform known-answer files (encrypted on Linux, committed in fixtures/) ==
   PASS: decrypt 3des-cbc-sha256.enc and match plaintext.txt
   PASS: decrypt aes128-cbc-sha256.enc and match plaintext.txt
@@ -194,78 +202,78 @@
   PASS: decrypt aes256-gcm-sha512.enc and match plaintext.txt
 == 12. Performance and memory (Linux only) ==
 -- 12a. Environment
-      CPU    : Intel(R) Xeon(R) Processor @ 2.10GHz
+      CPU    : Intel(R) Xeon(R) Processor @ 2.30GHz
       cores  : 2
       crypto CPU features: aes pclmulqdq sha_ni avx2 vaes
       OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)
 -- 12b. Raw OpenSSL throughput, 16 KiB blocks, 1 s each (upper bound for encutil)
-      aes-128-gcm       15306.8 MB/s
-      aes-256-gcm       13251.4 MB/s
-      aes-128-cbc        1550.7 MB/s
-      aes-256-cbc        1209.2 MB/s
-      des-ede3-cbc         26.9 MB/s
-      sha256             1546.0 MB/s
-      sha512              683.2 MB/s
+      aes-128-gcm       16935.0 MB/s
+      aes-256-gcm       14839.8 MB/s
+      aes-128-cbc        1767.5 MB/s
+      aes-256-cbc        1288.7 MB/s
+      des-ede3-cbc         31.6 MB/s
+      sha256             1768.2 MB/s
+      sha512              767.6 MB/s
       (running hyperfine benchmarks, about 20 s...)
 -- 12c. hyperfine: key-derivation cost at the default 600,000 iterations (tiny input, 5 runs)
-      PBKDF2-SHA256 x600k           159.6 ms  ±  14.1
-      PBKDF2-SHA512 x600k           397.3 ms  ±  26.2
+      PBKDF2-SHA256 x600k           127.5 ms  ±   0.4
+      PBKDF2-SHA512 x600k           325.1 ms  ±   2.1
 -- 12d. hyperfine: bulk throughput, 64 MiB file, 1,000 iterations so the KDF is negligible (3 runs)
       (mean ± stddev; includes reading and writing the files)
-      encrypt AES-128-GCM           154.7 ms  ±   4.3     413.6 MB/s
-      encrypt AES-256-GCM           161.7 ms  ±   8.3     395.8 MB/s
-      encrypt AES-128-CBC-HMAC      243.5 ms  ±   3.1     262.8 MB/s
-      encrypt AES-256-CBC-HMAC      253.8 ms  ±  12.3     252.2 MB/s
-      encrypt 3DES-CBC-HMAC        2477.2 ms  ±  70.6      25.8 MB/s
-      decrypt AES-256-GCM           149.6 ms  ±   7.8     427.8 MB/s
-      decrypt AES-256-CBC-HMAC      214.5 ms  ±   1.6     298.3 MB/s
+      encrypt AES-128-GCM           138.5 ms  ±  11.6     462.0 MB/s
+      encrypt AES-256-GCM           136.5 ms  ±   8.4     468.8 MB/s
+      encrypt AES-128-CBC-HMAC      222.3 ms  ±   5.5     287.9 MB/s
+      encrypt AES-256-CBC-HMAC      220.2 ms  ±   3.2     290.6 MB/s
+      encrypt 3DES-CBC-HMAC        2211.5 ms  ±  12.7      28.9 MB/s
+      decrypt AES-256-GCM           134.5 ms  ±  11.3     475.9 MB/s
+      decrypt AES-256-CBC-HMAC      182.6 ms  ±   1.8     350.5 MB/s
   PASS: default 600k-iteration KDF costs >= 50 ms (iteration count is really applied)
   PASS: PBKDF2-SHA512 costs more per iteration than PBKDF2-SHA256
   PASS: AES-256-GCM encrypts bulk data faster than 3DES-CBC-HMAC
   PASS: AES-256-GCM is at least as fast as AES-256-CBC-HMAC (within 10%)
 -- 12e. perf stat: default settings (AES-256-GCM, PBKDF2-SHA256 x600k), 3 runs
-      154.11 msec task-clock                       #    0.993 CPUs utilized               ( +-  6.18% )
+      125.32 msec task-clock                       #    0.996 CPUs utilized               ( +-  0.04% )
       <not supported>      cycles                                                                
       <not supported>      instructions                                                          
-      0.15523 +- 0.00922 seconds time elapsed  ( +-  5.94% )
+      0.125851 +- 0.000133 seconds time elapsed  ( +-  0.11% )
 -- 12f. perf record: where the time goes
       [tiny file, default 600k iterations] time by library:
-         82.94%  libcrypto.so.3
-         15.80%  libc.so.6
-          0.79%  [kernel.kallsyms]
-          0.47%  ld-linux-x86-64.so.2
+         83.22%  libcrypto.so.3
+         15.03%  libc.so.6
+          1.22%  [kernel.kallsyms]
+          0.35%  ld-linux-x86-64.so.2
       [tiny file, default 600k iterations] hottest functions:
-          7.42%  OPENSSL_cleanse
-          6.48%  _int_free
-          5.06%  EVP_MD_CTX_copy_ex
-          4.42%  malloc
-          3.95%  cfree@GLIBC_2.2.5
-          3.32%  SHA256_Final
-  PASS: small-file encryption time is dominated by libcrypto/PBKDF2 (82.94% of samples)
+          5.77%  OPENSSL_cleanse
+          5.77%  malloc
+          5.42%  _int_free
+          4.72%  SHA256_Final
+          4.55%  EVP_MD_CTX_copy_ex
+          3.67%  cfree@GLIBC_2.2.5
+  PASS: small-file encryption time is dominated by libcrypto/PBKDF2 (83.22% of samples)
       [64 MiB, AES-256-GCM, 1k iterations] time by library:
-         83.18%  [kernel.kallsyms]
-         13.38%  libcrypto.so.3
-          3.05%  libc.so.6
-          0.40%  ld-linux-x86-64.so.2
+         79.92%  [kernel.kallsyms]
+         17.54%  libcrypto.so.3
+          1.95%  libc.so.6
+          0.58%  ld-linux-x86-64.so.2
       [64 MiB, AES-256-GCM, 1k iterations] hottest functions:
-         14.44%  page_cache_next_miss
-         10.20%  exc_page_fault
-          8.21%  copy_folio_from_iter_atomic
-          7.95%  clear_page_erms
-          7.68%  _copy_to_iter
-          6.75%  memcg1_commit_charge
+         13.65%  exc_page_fault
+         13.06%  page_cache_next_miss
+          7.99%  copy_folio_from_iter_atomic
+          6.82%  OPENSSL_cleanse
+          6.63%  _raw_spin_lock
+          5.85%  _copy_to_iter
       [64 MiB, 3DES-CBC-HMAC, 1k iterations] time by library:
-         94.65%  libcrypto.so.3
-          5.17%  [kernel.kallsyms]
-          0.14%  libc.so.6
-          0.04%  ld-linux-x86-64.so.2
+         95.94%  libcrypto.so.3
+          3.94%  [kernel.kallsyms]
+          0.09%  libc.so.6
+          0.03%  ld-linux-x86-64.so.2
       [64 MiB, 3DES-CBC-HMAC, 1k iterations] hottest functions:
-         83.85%  DES_encrypt2
-          4.90%  DES_ede3_cbc_encrypt
-          3.40%  DES_encrypt3
-          0.84%  clear_page_erms
-          0.72%  copy_folio_from_iter_atomic
+         85.48%  DES_encrypt2
+          4.75%  DES_ede3_cbc_encrypt
+          3.39%  DES_encrypt3
           0.69%  exc_page_fault
+          0.60%  copy_folio_from_iter_atomic
+          0.40%  OPENSSL_cleanse
       (unnamed libcrypto addresses are OpenSSL's hand-written assembly, e.g. AES-NI/SHA-NI kernels)
 -- 12g. valgrind memcheck (fails on invalid reads/writes, uninitialised use, or definite leaks)
   PASS: valgrind clean: gcm encrypt
@@ -276,4 +284,4 @@
   PASS: valgrind clean: cbc wrong-password error path
   PASS: valgrind clean: sha512 hash
 
-RESULTS: 146 passed, 0 failed
+RESULTS: 153 passed, 0 failed

@@ -314,6 +314,40 @@ check $? "default settings round trip"
 $E info -in $T/def.enc | grep -E 'cipher|mode|hash|iterations' | sed 's/^/      /'
 echo "      encrypt+decrypt wall time: $(( ($(date +%s%N) - s) / 1000000 )) ms"
 
+echo "== 10b. Iteration counts above the default =="
+# The rest of the suite uses counts that fit in 3 bytes (20,000 / 123,456 / 600,000),
+# so the top byte of the 4-byte iteration field is never exercised there.
+# 16,909,060 = 0x01020304: every byte of the field is non-zero and different, so a
+# byte-order, truncation or sign mistake when writing or reading it changes the value.
+# The openssl check proves the count in the header is the one PBKDF2 actually ran with.
+# Uses SHA-256 (the faster hash); this section takes about 15-20 s.
+for n in 1000000 16909060; do
+  f=$T/iter$n.enc
+  s0=$(date +%s%N)
+  $E encrypt -in $T/text.txt -out $f -c aes256 -m cbc -H sha256 -i $n -p "$PW" 2>/dev/null &&
+  $E decrypt -in $f -out $T/iter.dec -p "$PW" 2>/dev/null && cmp -s $T/text.txt $T/iter.dec
+  check $? "-i $n: round trip ($(( ($(date +%s%N) - s0) / 1000000 )) ms for encrypt + decrypt)"
+  $E info -in $f | grep -q "iterations     : $n\$"
+  check $? "-i $n: header reports $n iterations"
+  if [ $n -eq 16909060 ]; then
+    raw=$(slice $f 8 4 | hexof)
+    [ "$raw" = "01020304" ]
+    check $? "-i $n: bytes 8-11 of the file are 01 02 03 04 (big-endian, all 4 bytes used; got $raw)"
+  fi
+  if openssl kdf -keylen 4 -kdfopt digest:SHA256 -kdfopt pass:x -kdfopt salt:y -kdfopt iter:1 PBKDF2 >/dev/null 2>&1; then
+    layout $f
+    salt=$(slice $f $SALT_OFF $SALT_LEN | hexof)
+    stored=$(slice $f $TAG_OFF $TAG_LEN | hexof)
+    kdf256() { openssl kdf -keylen $1 -kdfopt digest:SHA256 "${@:2}" PBKDF2 | tr -d ':\n' | tr 'A-F' 'a-f'; }
+    km=$(kdf256 32 -kdfopt "pass:$PW" -kdfopt hexsalt:$salt -kdfopt iter:$n)
+    kh=$(kdf256 32 -kdfopt hexpass:$km -kdfopt salt:encutil-mac-key-v1 -kdfopt iter:1)
+    calc=$( { head -c $TAG_OFF $f; tail -c +$((IV_OFF+1)) $f; } | openssl mac -digest SHA256 -macopt hexkey:$kh HMAC | tr -d '\n' | tr 'A-F' 'a-f')
+    [ -n "$calc" ] && [ "$calc" = "$stored" ]
+    check $? "-i $n: openssl PBKDF2 with exactly $n iterations reproduces the file's HMAC"
+  fi
+  rm -f $f $T/iter.dec
+done
+
 echo "== 11. Cross-platform known-answer files (encrypted on Linux, committed in fixtures/) =="
 # These files were produced once on Ubuntu 24.04. Decrypting them on Windows (or
 # any other build) proves the file format and key derivation are byte-compatible.
